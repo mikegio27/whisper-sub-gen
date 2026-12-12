@@ -5,7 +5,7 @@ faster-whisper~=1.2
 prometheus-client~=0.26
 # Forced aligner (app/align.py). torch itself comes from the PyTorch index in
 # the Dockerfile (cu129 / cpu), before this file.
-transformers~=5.22
+transformers~=5.26
 uroman~=1.3
 num2words~=0.5.14
 # torch pulls setuptools from the PyTorch index, whose newest copy (78.1.0)
