@@ -8,3 +8,6 @@ prometheus-client~=0.26
 transformers~=5.22
 uroman~=1.3
 num2words~=0.5.14
+# torch pulls setuptools from the PyTorch index, whose newest copy (78.1.0)
+# vendors a vulnerable wheel and jaraco.context; this upgrades it from PyPI.
+setuptools~=84.2

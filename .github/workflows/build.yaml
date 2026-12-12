@@ -5,6 +5,9 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # Weekly rebuild of main so base-image and Debian fixes ship without a code change.
+  schedule:
+    - cron: "17 6 * * 1"
 
 jobs:
   test:
@@ -46,17 +49,19 @@ jobs:
           - variant: cpu
             with_cuda: "false"
             latest: auto
+            suffix: ""
             tags: |
               type=semver,pattern={{version}}
-              type=sha,format=short
+              type=sha,format=short,enable=${{ github.event_name != 'schedule' }}
               type=raw,value=latest,enable={{is_default_branch}}
           # GPU image (cuBLAS/cuDNN baked in): sha-<7>-cuda, cuda, <semver>-cuda
           - variant: cuda
             with_cuda: "true"
             latest: "false"
+            suffix: -cuda
             tags: |
               type=semver,pattern={{version}},suffix=-cuda
-              type=sha,format=short,suffix=-cuda
+              type=sha,format=short,suffix=-cuda,enable=${{ github.event_name != 'schedule' }}
               type=raw,value=cuda,enable={{is_default_branch}}
     steps:
       - uses: actions/checkout@v7
@@ -80,17 +85,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Re-runs the Dockerfile's apt layer once a day, so Debian security fixes
+      # land without waiting for the base image digest to change.
+      - name: Apt refresh key
+        id: apt
+        run: |
+          d=$(date -u +%F)
+          echo "date=$d" >> "$GITHUB_OUTPUT"
+          echo "rebuild=sha-${GITHUB_SHA::7}-r${d//-/}" >> "$GITHUB_OUTPUT"
+
       - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/whisper-sub-gen
           flavor: latest=${{ matrix.latest }}
-          tags: ${{ matrix.tags }}
+          # A scheduled rebuild can't reuse sha-<7> (immutable in Harbor), so it pushes sha-<7>-r<YYYYMMDD>[-cuda].
+          tags: |
+            ${{ matrix.tags }}
+            type=raw,value=${{ steps.apt.outputs.rebuild }}${{ matrix.suffix }},enable=${{ github.event_name == 'schedule' }}
 
       - uses: docker/build-push-action@v7
         with:
           context: .
-          build-args: WITH_CUDA=${{ matrix.with_cuda }}
+          build-args: |
+            WITH_CUDA=${{ matrix.with_cuda }}
+            APT_REFRESH=${{ steps.apt.outputs.date }}
+          pull: true
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

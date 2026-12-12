@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie
 
 # WITH_CUDA=true builds the GPU image: torch from the cu129 index, which also
 # brings the cuBLAS/cuDNN user-space libs CTranslate2 needs. CUDA 12.9 runs on
@@ -8,10 +8,6 @@ FROM python:3.12-slim
 # 4070 Super) and sm_120 (the 5090 dev box).
 ARG WITH_CUDA=false
 ARG TORCH_VERSION=2.13.0
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv
 
@@ -24,6 +20,15 @@ RUN if [ "$WITH_CUDA" = "true" ]; then IDX=cu129; else IDX=cpu; fi \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# CI passes the build date: the build cache would otherwise keep serving an old
+# apt layer (and its ffmpeg CVEs) until the base image digest moves. Kept after
+# the pip layers so a refresh doesn't rebuild torch.
+ARG APT_REFRESH
+RUN echo "apt refresh: ${APT_REFRESH:-none}" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 # Harmless when the CUDA wheels aren't installed.
 ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib
