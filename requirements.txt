@@ -1,6 +1,6 @@
 fastapi~=0.165
 uvicorn~=0.54
-pydantic-settings~=2.7
+pydantic-settings~=2.16
 faster-whisper~=1.2
 prometheus-client~=0.26
 # Forced aligner (app/align.py). torch itself comes from the PyTorch index in
