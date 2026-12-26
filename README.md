@@ -83,7 +83,7 @@ under music and garbles word timestamps. Use the GPU for speed instead.
 | `API_KEY` | *(empty)* | If set, required as `X-Api-Key` or `Bearer` on all endpoints except `/healthz` and `/metrics` |
 | `HOST` | `0.0.0.0` | API bind address |
 | `PORT` | `8000` | API port |
-| `STATE_DIR` | `/data` | sqlite db + temp audio |
+| `STATE_DIR` | `/data` | sqlite db |
 | `MODEL_DIR` | `/models` | Model download cache (mount a volume!) |
 | `WEBHOOK_URL` | *(empty)* | POSTed a JSON summary after every processed file |
 | `LOG_LEVEL` | `INFO` | |
@@ -164,8 +164,8 @@ docker compose up -d          # edit docker-compose.yml volumes first
 
 ### Using the GPU instead
 
-CPU is the default and deliberately capped (`CPU_THREADS=12`) so transcodes
-aren't starved. If throughput on a big backlog matters, GPU is ~10x faster:
+CPU is the default. Cap it with `CPU_THREADS` if the machine also transcodes. The GPU is
+~10x faster:
 
 1. Use the CUDA image CI publishes alongside the CPU one:
    `ghcr.io/mikegio27/whisper-sub-gen:sha-<short>-cuda` (or `:cuda` for the
@@ -173,7 +173,4 @@ aren't starved. If throughput on a big backlog matters, GPU is ~10x faster:
    `--build-arg WITH_CUDA=true`.
 2. In the deployment: set `WHISPER_DEVICE=cuda`, add
    `runtimeClassName: nvidia`, `nodeSelector: {gpu: "true"}` and
-   `resources.limits."nvidia.com/gpu": 1` (one of the four time-slices).
-
-A pragmatic pattern: run CPU day-to-day, switch to GPU temporarily for the
-initial library backfill.
+   `resources.limits."nvidia.com/gpu": 1`.

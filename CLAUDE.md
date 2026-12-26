@@ -2,10 +2,10 @@
 
 A FastAPI service plus a background worker. It scans media libraries and writes a sidecar
 `<stem><tag>.<lang>.srt` next to any video that has no subtitles, using faster-whisper
-(CTranslate2). It runs on the homelab k3s cluster in namespace `whisper-sub-gen` and writes into the
-same NFS export that Jellyfin serves (`10.0.10.20:/mnt/tank/k3s/jellyfin-media`, mounted at `/media`).
-Jellyfin picks up new .srt files on its next library scan. The manifests are in
-`../homelab/apps/whisper-sub-gen/`, not here.
+(CTranslate2). It runs on the homelab cluster in namespace `whisper-sub-gen` and writes into the media
+library Jellyfin serves (NFS, mounted at `/media/movies` and `/media/tv-shows`). Jellyfin picks up new
+.srt files on its next library scan. The manifests are the homelab repo's `whisper-sub-gen` app, not
+here. This repo is public: keep network and host details of the homelab out of it.
 
 **Subtitle quality work is tracked in `docs/ROADMAP.md`**: phases, decision log, eval results.
 Update it in the same change as the code.
@@ -17,7 +17,7 @@ Python 3.12) and only builds/pushes the images if it passes. Run the same gates 
 committing:
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v   # stdlib unittest, ~125 tests, <1s
+.venv/bin/python -m unittest discover -s tests -v   # stdlib unittest, ~280 tests, a few seconds
 ruff check . && ruff format --check .               # config in pyproject.toml; CI pins ruff==0.16.1
 ```
 
@@ -81,7 +81,8 @@ app/align.py        CTC forced alignment (MMS-300m via transformers + our numpy 
 app/hallucination.py PURE drop of non-speech fakes (isolated "Thank you.", SDH caps, music marks)
 app/correct.py      local-LLM (Ollama) proofreading of flagged words; code-side acceptance test; off by default
 app/context.py      title/year/cast from the path (+ Jellyfin API when JELLYFIN_URL/API_KEY set)
-scripts/run_eval.py eval-set runner (eval/set.tsv, human refs on the Jellyfin share); not in the image
+scripts/run_eval.py eval-set runner (eval/set.tsv; pass --media-root, a copy of those films and their
+                    human subs); not in the image
 app/punctuation.py  re-decode whisper's no-punctuation stretches with a punctuated prompt (fail open)
 app/shots.py        ffmpeg scdet (NVDEC, CPU fallback) in a background thread; PURE snap() of cues to cuts
 app/memory.py       gc + malloc_trim between jobs; clean restart above RECYCLE_MEMORY_FRACTION of the limit
@@ -96,12 +97,12 @@ app/metrics.py      subgen_* Prometheus metrics
 The full env var table is in `README.md`. It is sourced from `Settings` in `app/config.py`, so keep
 both in sync when adding a field (the table currently lists every field).
 `OVERWRITE_EXISTING_OUTPUT=true` only helps together with `SKIP_IF_EXTERNAL_SUBS=false`, because
-our own .srt also counts as an external sub. Prod values live in `../homelab/apps/whisper-sub-gen/configmap.yaml`:
+our own .srt also counts as an external sub. Prod values live in the homelab app's `configmap.yaml`:
 `large-v3-turbo`, `WHISPER_DEVICE=cuda` + `int8_float16` on one GPU time-slice (the `-cuda` image),
 `REGENERATE_OUTDATED=true`, memory limit 12Gi (safe because of `ASR_CHUNK_S` chunking), `CPU_THREADS=12` (capped so Jellyfin transcodes aren't
 starved), `SCAN_INTERVAL_MINUTES=360`, `SHUTDOWN_MODE=abort`, and no `WORK_WINDOW`. There is no
-`API_KEY` yet (the secretRef is commented out, waiting on a SealedSecret). There is no ingress: the
-API is cluster-internal only (the unused IngressRoute was removed 2026-09-24). In-cluster callers use
+`API_KEY` yet (the secretRef is commented out, waiting on a SealedSecret). The LLM pass is off, with
+`OLLAMA_URL` already pointing at dozai. There is no ingress: the API is cluster-internal only. In-cluster callers use
 `http://whisper-sub-gen.whisper-sub-gen.svc.cluster.local:8000`.
 
 ## Release -> deploy loop
@@ -109,21 +110,18 @@ API is cluster-internal only (the unused IngressRoute was removed 2026-09-24). I
 1. Push to `main`. After the `test` job passes, `.github/workflows/build.yaml` builds a cpu/cuda
    matrix and pushes `ghcr.io/mikegio27/whisper-sub-gen` with the tags `sha-<short>` (note the
    `sha-` prefix, unlike RoboDoze) and `latest` for the CPU image, and `sha-<short>-cuda` and
-   `cuda` for the `WITH_CUDA=true` image. A `v*` git tag also adds `<semver>` / `<semver>-cuda`.
-   PRs run tests and build but don't push.
-2. In `../homelab/apps/whisper-sub-gen/deployment.yaml`, set
-   `image: ghcr.io/mikegio27/whisper-sub-gen:sha-<short>`. Commit and push homelab `main`, and Flux
-   reconciles. Pin the sha, because `imagePullPolicy: IfNotPresent`.
+   `cuda` for the `WITH_CUDA=true` image. A `v*` git tag also adds `<semver>` / `<semver>-cuda`, and a
+   weekly rebuild pushes `sha-<short>-r<date>[-cuda]`. PRs run tests and build but don't push.
+2. The homelab's registry copies the `-cuda` tags every few minutes, and Kargo lists the new one.
+   Clicking Promote there (project `kargo-whisper-sub-gen`, Stage `prod`) commits the tag to the homelab
+   repo and Argo CD rolls it out. That click is the deploy: don't edit the tag by hand.
 3. The deployment uses `Recreate` with 1 replica. The state/model PVC is RWO `local-path`, and the
    worker isn't safe to run twice against the same library.
 4. To verify, `kubectl -n whisper-sub-gen logs deploy/whisper-sub-gen`, `GET /status`, and the Grafana
-   dashboard `../homelab/apps/grafana/dashboards/whisper-sub-gen.json`.
+   dashboard `whisper-sub-gen.json` in the homelab repo's `grafana` app.
 
-**GPU variant:** to switch prod to the commented GPU variant in `deployment.yaml`
-(`runtimeClassName: nvidia`, `nodeSelector: {gpu: "true"}`, `nvidia.com/gpu: 1` of the 4
-time-slices, `WHISPER_DEVICE=cuda` in the ConfigMap), set the image to `sha-<short>-cuda`. The
-plain `sha-<short>` image has no cuBLAS/cuDNN, and with `WHISPER_DEVICE=cuda` it fails at model
-load.
+**Only `-cuda` images reach prod.** The plain `sha-<short>` image has no cuBLAS/cuDNN, and with
+`WHISPER_DEVICE=cuda` it fails at model load.
 
 ## Invariants and gotchas
 
@@ -169,13 +167,13 @@ load.
 - **Metric names are a contract** with the homelab Grafana dashboard (`subgen_*`). Rename them
   there in the same change. Alloy scrapes via the pod annotations on port 8000.
 - `requirements.txt` uses `~=` (compatible-release), so rebuilds can pick up new minor versions.
-  The local `.venv` already has fastapi 0.139 and uvicorn 0.50.
+  A local `.venv` made earlier can lag behind it: re-run `pip install -r requirements.txt`.
 
 ## Conventions
 
 - Plain stdlib `logging` with `%s` formatting. Thread names appear in the log format (`worker`,
   `scanner`, `api-scan`). Threads are used for concurrency, not asyncio. The API routes are plain
   sync `def` functions, and the worker state they read is guarded by `Worker._lock`.
-- Only `main` exists, with no PRs. Early history is short and informal; newer commits use
+- Own work goes straight to `main`; Dependabot opens PRs. Early history is short and informal; newer commits use
   conventional `type(scope): summary`. Keep pure `ruff format` churn in its own commit.
 - The image tag is `sha-<short>` (CPU) or `sha-<short>-cuda` (GPU).

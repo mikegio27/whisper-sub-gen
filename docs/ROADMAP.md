@@ -76,8 +76,8 @@ metric part). Keep them that way so the tests stay fast and GPU-free.
       Caveats: onset n covers only cues both subs start on the same word (read n with the %),
       and human subs paraphrase, so WER vs a human ref has a floor well above 0
 - [x] Eval set: The Big Lebowski, Fargo, Snatch, The Rock, Interstellar (human sidecars;
-      talky / accents / fast speech / action / score-heavy). Run locally on the RTX 5090 against
-      a read-only NFS mount of the library (this host is in the export's allow list)
+      talky / accents / fast speech / action / score-heavy). Run locally on the RTX 5090. The dev
+      box has no mount of the library now: copy the films and subs and pass `--media-root`
 - [x] Baseline numbers for the old pipeline recorded below
 
 ### Phase 1: Cheap wins (no new model)
@@ -263,7 +263,7 @@ metric part). Keep them that way so the tests stay fast and GPU-free.
 - [ ] Confirm the v4 regeneration backlog (~1,840 files) finishes with flat memory
       (`subgen_memory_recycles_total` stays ~0) and doesn't disturb Jellyfin transcodes
 - [ ] 162 files never subtitled: `Permission denied` writing into American Dad! / Futurama
-      folders on TrueNAS (uid 1000). Owner-side permission fix, then they get picked up by the next scan
+      folders in the media library (uid 1000). Owner-side permission fix, then they get picked up by the next scan
 - [ ] Owner decision: foreign-language films, `transcribe` (original language, today) or
       `translate` (English). Mixed-language films are also imperfect, because the language is fixed
       from the first chunk
