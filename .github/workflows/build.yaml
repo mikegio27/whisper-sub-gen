@@ -99,7 +99,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/whisper-sub-gen
           flavor: latest=${{ matrix.latest }}
-          # A scheduled rebuild can't reuse sha-<7> (immutable in Harbor), so it pushes sha-<7>-r<YYYYMMDD>[-cuda].
+          # A scheduled rebuild leaves sha-<7> alone: it pushes sha-<7>-r<YYYYMMDD>[-cuda].
           tags: |
             ${{ matrix.tags }}
             type=raw,value=${{ steps.apt.outputs.rebuild }}${{ matrix.suffix }},enable=${{ github.event_name == 'schedule' }}
